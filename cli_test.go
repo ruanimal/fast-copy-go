@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/theme"
 )
 
 func TestParseCommand(t *testing.T) {
@@ -58,16 +57,16 @@ func TestGUICommandPrefillsWithoutStarting(t *testing.T) {
 	}
 	a := cmd.newApp()
 	a.applyPreferences(defaultPreferences())
-	tt := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme.LightPalette()); a.view(c) }, 760, minimumWindowHeight)
+	tt := ui.NewTester(themedView(a, false), 760, minimumWindowHeight)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 		for label, want := range map[string]string{"来源路径": "first\nsecond", "目标文件夹路径": "destination"} {
-			info, ok := tt.Access(label)
+			info, ok := tt.AccessNamed(label)
 			if !ok || info.Value != want {
 				t.Fatalf("%s: got %+v (found %v), want value %q", label, info, ok, want)
 			}
 		}
-		if a.running {
+		if a.running.Get() {
 			t.Fatal("task started without confirmation")
 		}
 		if _, ok := tt.Find("开始复制"); !ok {

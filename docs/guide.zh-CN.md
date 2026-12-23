@@ -2,7 +2,7 @@
 
 [返回中文 README](../README.md) · [English README](../README.en.md)
 
-使用 [mygo](https://github.com/egoist/mygo) 原生 UI 与 [onevra](https://github.com/oneo-me/onevra) 组件库构建的 Linux / macOS 文件复制工具。项目参考 [FastCopy 官方帮助](https://fastcopy.jp/help/fastcopy_eng.htm) 中的同盘批量读写、异盘并行读写与校验设计。
+使用 [MyGo](https://github.com/egoist/mygo) 原生 UI 构建的 Linux / macOS 文件复制工具。项目参考 [FastCopy 官方帮助](https://fastcopy.jp/help/fastcopy_eng.htm) 中的同盘批量读写、异盘并行读写与校验设计。
 
 ## 运行
 

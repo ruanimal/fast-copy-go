@@ -3,92 +3,135 @@ package main
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
 const clearHistoryChoice = "\x00clear-destination-history"
 
 // destinationInput keeps text editing, file drops and history in one field.
-func (a *app) destinationInput(c *ui.Context) {
-	t := c.Theme()
-	box := ui.Box(c).Grow(1).MinWidth(0)
-	box.Children(func() {
-		combo := ui.ComboboxBase(c, &a.destination)
-		field := combo.Input.FillWidth().MinWidth(0).Padding(t.Space(1.5), t.Space(9), t.Space(1.5), t.Space(2.5)).
-			Radius(t.Radius).Background(t.Surface.Alpha(.5)).Border(1, t.Border).
-			ReadOnly(a.running).Placeholder(a.tr("选择或拖入已有文件夹")).Label(a.tr("目标文件夹路径")).AutoComplete(ui.AutoCompleteList)
-		if a.running {
-			field.Background(t.Surface.Mix(t.Text, .04).Alpha(.5))
-		} else {
-			svc := c.Services()
-			field.OnPaste(func(text string) bool { return queueFilePaste(svc, &a.destinationPaste, text) })
-			if pending := a.destinationPaste; pending != nil {
-				a.destinationPaste = nil
-				if pending.err != nil {
-					a.status = "失败：" + pending.err.Error()
-				} else {
-					a.startTargetDrop(pending.paths)
-				}
-			}
-			if field.Focused() {
-				field.Border(1, t.Accent)
-			} else if field.Hovered() {
-				field.Border(1, t.Border.Mix(t.Text, .25))
-			}
-			if field.Changed() && a.targetDropPending {
-				a.cancelTargetDrop()
-			}
-			if paths := box.DroppedFiles(); len(paths) > 0 {
-				a.startTargetDrop(paths)
-			}
-			if box.FileDragOver() {
-				field.Border(2, t.Accent)
-			}
-		}
-		ui.Box(c).Absolute().Right(2).Top(0).Bottom(0).Width(t.Space(8)).Center().Children(func() {
-			arrow := components.IconButton(c, lucide.ChevronDown(), a.tr("目标文件夹历史"), components.IconButtonCompact).KeepFocus().Disabled(a.running || len(a.destinationHistory) == 0)
-			if arrow.Clicked() {
-				field.Focus()
-				combo.SetOpen(!combo.Open())
-			}
-		})
-		if a.running || len(a.destinationHistory) == 0 {
-			combo.SetOpen(false)
-		} else {
-			combo.Popup(func(panel ui.Element) {
-				width, _ := c.Size()
-				panel.Column().Padding(4).Gap(2).MaxWidth(max(0, width-40)).Radius(t.Radius).
-					Background(t.Surface).Border(1, t.Border).Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, .12)).Label(a.tr("最近使用的目标文件夹"))
-				for _, path := range a.destinationHistory {
-					if combo.Filtering() && !strings.Contains(strings.ToLower(path), strings.ToLower(a.destination)) {
-						continue
-					}
-					item := combo.Item(path).Label(path).FillWidth().MinWidth(0).Padding(6, 10).Radius(t.Radius)
-					if item.Highlighted() {
-						item.Background(t.Accent.Alpha(.12))
-					}
-					item.Children(func() { components.Text(c, path).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(path) })
-				}
-				// While typing, the first filtered item is automatically selected by
-				// Enter. Keep the clear action out of that list to avoid data loss.
-				if !combo.Filtering() {
-					item := combo.Item(clearHistoryChoice).Label(a.tr("清除历史记录")).FillWidth().Padding(6, 10).Radius(t.Radius)
-					if item.Highlighted() {
-						item.Background(t.Accent.Alpha(.12))
-					}
-					item.Children(func() { components.Text(c, a.tr("清除历史记录")).TextColor(t.TextMuted) })
+// The field is made anew as a task starts or ends so that drops are not taken
+// while a task runs.
+func (a *app) destinationInput() {
+	ui.Dynamic(func() {
+		running := a.running.Get()
+		box := ui.Box().Style(s.Grow(1), s.MinWidth(0))
+		box.Children(func() {
+			cb := ui.ComboboxBase(&a.destination)
+			targetDrag := ui.NewSignal(false)
+			field := cb.Input.
+				Placeholder(a.trV("选择或拖入已有文件夹")).
+				ReadOnly(running).
+				AutoComplete(ui.AutoCompleteList)
+			field.Style(
+				s.Width(s.Fill), s.MinWidth(0),
+				// Match MyGo's text input look; the extra right padding keeps
+				// the text clear of the history button.
+				s.Padding(6, 36, 6, 10), s.MinHeight(28),
+				s.Radius(8), s.Overflow(s.Clip),
+				s.Background(s.Palette.Surface),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+				s.Focused(s.BorderColor(s.Palette.Accent)),
+				s.Invalid(s.BorderColor(s.Palette.Danger)),
+			)
+			field.Label(a.trV("目标文件夹路径"))
+			field.OnChange(func() {
+				if a.targetDropPending.Get() {
+					a.cancelTargetDrop()
 				}
 			})
-			if path, ok := combo.Chosen(); ok {
-				if path == clearHistoryChoice {
-					a.clearDestinationHistory()
-				} else {
-					a.cancelTargetDrop()
-					a.destination = path
-				}
+			if !running {
+				field.OnPaste(func(text string) bool {
+					paths, handled, err := clipboardFiles(ui.Current().Clipboard(), text)
+					if !handled {
+						return false
+					}
+					if err != nil {
+						a.status.Set("失败：" + err.Error())
+					} else {
+						a.startTargetDrop(paths)
+					}
+					return true
+				})
+				field.OnFileDrop(func(paths []string) { a.startTargetDrop(paths) })
+				field.OnFileDragOver(func(over bool) { targetDrag.Set(over) })
+				field.Style(s.Dynamic(func() s.Attr {
+					if targetDrag.Get() {
+						return s.Of(s.BorderWidth(2), s.BorderColor(s.Palette.Accent))
+					}
+					return s.Attr{}
+				}))
 			}
-		}
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Right(2), s.Top(0), s.Bottom(0), s.Width(32),
+				s.Align(s.Center), s.Justify(s.Center),
+			).Children(func() {
+				arrow := iconButton(iconChevronDown, a.trV("目标文件夹历史"), true, func() {
+					field.Focus()
+					cb.SetOpen(!cb.Open())
+				})
+				arrow.KeepFocus().Disabled(func() bool { return a.running.Get() || len(a.destinationHistory.Get()) == 0 })
+			})
+			cb.Popup(func(panel ui.Element) {
+				panel.Label(a.trV("最近使用的目标文件夹"))
+				panel.Style(
+					s.Padding(4), s.Gap(2),
+					s.MaxWidth(func() s.Length {
+						return s.Px(max(0, ui.Current().Size().Get().Width-40))
+					}),
+					s.Radius(8), s.Background(s.Palette.Surface),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+					s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: s.RGBA(0, 0, 0, .12)}),
+				)
+				itemStyle := s.Of(
+					s.Width(s.Fill), s.MinWidth(0), s.Padding(6, 10), s.Radius(8),
+					s.Checked(s.Background(s.Palette.Accent.Alpha(.12))),
+				)
+				options := func() []string {
+					all := a.destinationHistory.Get()
+					filter := cb.Filter()
+					if filter == "" {
+						if len(all) == 0 {
+							return nil
+						}
+						out := make([]string, 0, len(all)+1)
+						out = append(out, all...)
+						// While typing, the first filtered item is automatically selected by
+						// Enter. Keep the clear action out of that list to avoid data loss.
+						return append(out, clearHistoryChoice)
+					}
+					lower := strings.ToLower(filter)
+					var out []string
+					for _, path := range all {
+						if strings.Contains(strings.ToLower(path), lower) {
+							out = append(out, path)
+						}
+					}
+					return out
+				}
+				ui.For(options, func(v string) string { return v }, func(v string) {
+					if v == clearHistoryChoice {
+						item := cb.Item(v).Label(a.trV("清除历史记录")).Style(itemStyle)
+						item.OnClick(func() {
+							a.destination.Set(a.validDestination)
+							a.clearDestinationHistory()
+						})
+						item.Children(func() {
+							ui.Text(a.trV("清除历史记录")).Style(s.TextColor(s.Palette.TextMuted))
+						})
+						return
+					}
+					item := cb.Item(v).Label(v).Style(itemStyle)
+					item.OnClick(func() {
+						a.cancelTargetDrop()
+						a.destination.Set(v)
+					})
+					item.Children(func() {
+						ui.Text(v).Style(s.SingleLine(true), s.MinWidth(0)).Tooltip(v)
+					})
+				})
+			})
+		})
 	})
 }

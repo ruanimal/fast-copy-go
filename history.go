@@ -72,12 +72,12 @@ func (s *destinationHistoryStore) clear() error {
 func (a *app) clearDestinationHistory() {
 	if a.historyStore != nil {
 		if err := a.historyStore.clear(); err != nil {
-			a.historyWarning = "无法清除历史记录：" + err.Error()
+			a.historyWarning.Set("无法清除历史记录：" + err.Error())
 			return
 		}
-		a.historyWarning = ""
+		a.historyWarning.Set("")
 	}
-	a.destinationHistory = nil
+	a.destinationHistory.Set(nil)
 }
 
 func (s *destinationHistoryStore) remember(path string) ([]string, error) {

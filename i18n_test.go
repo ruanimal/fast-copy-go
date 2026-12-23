@@ -9,29 +9,23 @@ import (
 
 	"fastcopy-go/internal/copyengine"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/theme"
 )
 
 func TestLanguageSwitchPersistsAndPreservesChoices(t *testing.T) {
 	store := &preferencesStore{path: filepath.Join(t.TempDir(), "preferences.json")}
 	a := &app{preferencesStore: store}
 	a.applyPreferences(defaultPreferences())
-	a.mode = "覆盖"
+	a.mode.Set("覆盖")
 	a.lastPreferences = a.preferences()
-	tt := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme.LightPalette()); a.view(c) }, 680, minimumWindowHeight-48)
+	tt := ui.NewTester(themedView(a, false), 680, minimumWindowHeight-48)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	if err := tt.Click("高级设置…"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("界面语言"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.ChooseMenuItem("English"); err != nil {
-		t.Fatal(err)
-	}
+	chooseOption(t, tt, "界面语言", "English")
 	tt.Frame()
-	if a.language != "en" {
-		t.Fatalf("language = %q", a.language)
+	if a.language.Get() != "en" {
+		t.Fatalf("language = %q", a.language.Get())
 	}
 	for _, label := range []string{"Language", "Interface theme", "Extended attributes", "Verification algorithm", "Close"} {
 		r, ok := tt.Find(label)
@@ -52,7 +46,7 @@ func TestLanguageSwitchPersistsAndPreservesChoices(t *testing.T) {
 	if err := tt.Click("Existing file handling"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Skip existing files"); err != nil {
+	if err := tt.Click("Skip existing files"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -62,21 +56,16 @@ func TestLanguageSwitchPersistsAndPreservesChoices(t *testing.T) {
 	}
 	restored := &app{}
 	restored.applyPreferences(got)
-	if restored.tr(restored.mode) != "Skip existing files" {
-		t.Fatalf("restored selection: %+v", restored)
+	if restored.tr(restored.mode.Get()) != "Skip existing files" {
+		t.Fatalf("restored selection: mode=%q", restored.mode.Get())
 	}
 	if err := tt.Click("Advanced settings…"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Interface language"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.ChooseMenuItem("简体中文"); err != nil {
-		t.Fatal(err)
-	}
+	chooseOption(t, tt, "Interface language", "简体中文")
 	tt.Frame()
-	if a.language != "" || a.mode != "跳过已有文件" {
-		t.Fatalf("switch back: language %q, mode %q", a.language, a.mode)
+	if a.language.Get() != "" || a.mode.Get() != "跳过已有文件" {
+		t.Fatalf("switch back: language %q, mode %q", a.language.Get(), a.mode.Get())
 	}
 }
 
@@ -95,7 +84,8 @@ func TestLanguageFallbackAndLocalizedMessages(t *testing.T) {
 			t.Fatalf("load %s: %+v, %v", tc.json, p, err)
 		}
 	}
-	a := &app{language: "en"}
+	a := &app{}
+	a.language.Set("en")
 	for input, want := range map[string]string{
 		"失败：同盘缓冲：请输入 1 到 256 之间的整数":       "Failed: Same-disk buffer: Enter an integer between 1 and 256",
 		"任务完成，但有 2 项错误":                   "Task completed with 2 errors",

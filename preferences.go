@@ -35,23 +35,32 @@ func defaultPreferences() preferences {
 
 func (a *app) preferences() preferences {
 	return preferences{
-		Language: a.language, Theme: a.themeMode,
-		Operation: a.operation, Mode: a.mode, DiskMode: a.diskMode, HashMode: a.hashMode,
-		Verify: a.verify, VerifySourceAgain: a.verifySourceAgain,
-		PreserveXattrs: a.preserveXattrs, PreserveACL: a.preserveACL, PreserveHardlinks: a.preserveHardlinks,
-		Preallocate: a.preallocate, TargetDirect: a.targetDirect,
-		ChunkMB: a.chunkMB, BatchMB: a.batchMB, ToleranceMS: a.toleranceMS,
+		Language: a.language.Get(), Theme: a.themeMode.Get(),
+		Operation: a.operation.Get(), Mode: a.mode.Get(), DiskMode: a.diskMode.Get(), HashMode: a.hashMode.Get(),
+		Verify: a.verify.Get(), VerifySourceAgain: a.verifySourceAgain.Get(),
+		PreserveXattrs: a.preserveXattrs.Get(), PreserveACL: a.preserveACL.Get(), PreserveHardlinks: a.preserveHardlinks.Get(),
+		Preallocate: a.preallocate.Get(), TargetDirect: a.targetDirect.Get(),
+		ChunkMB: a.chunkMB.Get(), BatchMB: a.batchMB.Get(), ToleranceMS: a.toleranceMS.Get(),
 	}
 }
 
 func (a *app) applyPreferences(p preferences) {
-	a.language = p.Language
-	a.themeMode = p.Theme
-	a.operation, a.mode, a.diskMode, a.hashMode = p.Operation, p.Mode, p.DiskMode, p.HashMode
-	a.verify, a.verifySourceAgain = p.Verify, p.VerifySourceAgain
-	a.preserveXattrs, a.preserveACL, a.preserveHardlinks = p.PreserveXattrs, p.PreserveACL, p.PreserveHardlinks
-	a.preallocate, a.targetDirect = p.Preallocate, p.TargetDirect
-	a.chunkMB, a.batchMB, a.toleranceMS = p.ChunkMB, p.BatchMB, p.ToleranceMS
+	a.language.Set(p.Language)
+	a.themeMode.Set(p.Theme)
+	a.operation.Set(p.Operation)
+	a.mode.Set(p.Mode)
+	a.diskMode.Set(p.DiskMode)
+	a.hashMode.Set(p.HashMode)
+	a.verify.Set(p.Verify)
+	a.verifySourceAgain.Set(p.VerifySourceAgain)
+	a.preserveXattrs.Set(p.PreserveXattrs)
+	a.preserveACL.Set(p.PreserveACL)
+	a.preserveHardlinks.Set(p.PreserveHardlinks)
+	a.preallocate.Set(p.Preallocate)
+	a.targetDirect.Set(p.TargetDirect)
+	a.chunkMB.Set(p.ChunkMB)
+	a.batchMB.Set(p.BatchMB)
+	a.toleranceMS.Set(p.ToleranceMS)
 }
 
 type preferencesStore struct{ path string }
@@ -149,16 +158,17 @@ func (a *app) savePreferences(force bool) {
 		return
 	}
 	a.lastPreferences = p
-	previousWarning := a.preferencesWarning
+	a.savePreferencesValue(p)
+}
+
+// savePreferencesValue writes p, reporting failure in the window.
+func (a *app) savePreferencesValue(p preferences) {
 	if err := a.preferencesStore.save(p); err != nil {
 		a.preferencesSaveFailed = true
-		a.preferencesWarning = "无法保存设置：" + err.Error()
+		a.preferencesWarning.Set("无法保存设置：" + err.Error())
 	} else {
 		a.preferencesSaveFailed = false
-		a.preferencesWarning = ""
-	}
-	if a.preferencesWarning != previousWarning && a.win != nil {
-		a.win.Invalidate()
+		a.preferencesWarning.Set("")
 	}
 }
 

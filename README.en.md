@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md)
 
-Fast Copy is a graphical file copy tool for Linux and macOS, built with [mygo](https://github.com/egoist/mygo) and [onevra](https://github.com/oneo-me/onevra). The interface supports Simplified Chinese and English.
+Fast Copy is a graphical file copy tool for Linux and macOS, built with [MyGo](https://github.com/egoist/mygo) native UI. The interface supports Simplified Chinese and English.
 
 ![Fast Copy main window](assets/screenshot-en.png)
 

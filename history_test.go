@@ -88,9 +88,11 @@ func TestClearDestinationHistoryFailureKeepsEntries(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "child"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	a := &app{historyStore: &destinationHistoryStore{path: root}, destination: "/selected", destinationHistory: []string{"/previous"}}
+	a := &app{historyStore: &destinationHistoryStore{path: root}}
+	a.destination.Set("/selected")
+	a.destinationHistory.Set([]string{"/previous"})
 	a.clearDestinationHistory()
-	if !reflect.DeepEqual(a.destinationHistory, []string{"/previous"}) || a.destination != "/selected" || a.historyWarning == "" {
-		t.Fatalf("clear failure: history=%v destination=%q warning=%q", a.destinationHistory, a.destination, a.historyWarning)
+	if !reflect.DeepEqual(a.destinationHistory.Get(), []string{"/previous"}) || a.destination.Get() != "/selected" || a.historyWarning.Get() == "" {
+		t.Fatalf("clear failure: history=%v destination=%q warning=%q", a.destinationHistory.Get(), a.destination.Get(), a.historyWarning.Get())
 	}
 }

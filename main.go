@@ -16,9 +16,8 @@ import (
 
 	"fastcopy-go/internal/copyengine"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
 //go:embed assets/icon.png
@@ -26,27 +25,36 @@ var appIcon []byte
 
 const minimumWindowHeight = 740
 
+// app holds the window's state. Settings and task progress live in signals so
+// the retained interface follows them; plain fields hold handles and data only
+// the UI thread touches.
 type app struct {
-	win                                                                                                                                                              *mygo.Window
-	sources, destination, mode, diskMode, hashMode, operation, status, chunkMB, batchMB, toleranceMS, includeFilter, excludeFilter, errorReport, language, themeMode string
-	verify, verifySourceAgain, preserveXattrs, preserveACL, preserveHardlinks, preallocate, targetDirect, nonStop, advanced, paused, canceling, running, closing     bool
-	gate                                                                                                                                                             *copyengine.Gate
-	cancel                                                                                                                                                           context.CancelFunc
-	progress                                                                                                                                                         copyengine.Progress
-	liveSpeed                                                                                                                                                        int64
-	speedValid                                                                                                                                                       bool
-	speedMeter                                                                                                                                                       *speedMeter
-	historyStore                                                                                                                                                     *destinationHistoryStore
-	preferencesStore                                                                                                                                                 *preferencesStore
-	lastPreferences                                                                                                                                                  preferences
-	preferencesWarning                                                                                                                                               string
-	preferencesSaveFailed                                                                                                                                            bool
-	sourcePaste, destinationPaste                                                                                                                                    *filePaste
-	destinationHistory                                                                                                                                               []string
-	historyWarning                                                                                                                                                   string
-	targetDropID                                                                                                                                                     uint64
-	targetDropPending                                                                                                                                                bool
-	checkDroppedDirectory                                                                                                                                            func(string, func(error))
+	win       *mygo.Window
+	maximized ui.Signal[bool]
+
+	sources, destination, mode, diskMode, hashMode, operation, status ui.Signal[string]
+	chunkMB, batchMB, toleranceMS, includeFilter, excludeFilter       ui.Signal[string]
+	errorReport, language, themeMode                                  ui.Signal[string]
+	preferencesWarning, historyWarning                                ui.Signal[string]
+
+	verify, verifySourceAgain, preserveXattrs, preserveACL, preserveHardlinks, preallocate, targetDirect ui.Signal[bool]
+	nonStop, advanced, paused, canceling, running, targetDropPending, speedValid                         ui.Signal[bool]
+
+	progress           ui.Signal[copyengine.Progress]
+	liveSpeed          ui.Signal[int64]
+	destinationHistory ui.Signal[[]string]
+
+	gate                  *copyengine.Gate
+	cancel                context.CancelFunc
+	speedMeter            *speedMeter
+	historyStore          *destinationHistoryStore
+	preferencesStore      *preferencesStore
+	lastPreferences       preferences
+	preferencesSaveFailed bool
+	closing               bool
+	validDestination      string
+	targetDropID          uint64
+	checkDroppedDirectory func(string, func(error))
 }
 
 func (a *app) pick(directory, destination bool) {
@@ -58,35 +66,35 @@ func (a *app) pick(directory, destination bool) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Directory: directory, Multiple: !destination, Title: title})
 		mygo.RunOnMain(func() {
 			if err != nil {
-				a.status = err.Error()
-			} else if len(paths) > 0 && !a.running {
+				a.status.Set(err.Error())
+			} else if len(paths) > 0 && !a.running.Get() {
 				if destination {
 					if strings.Contains(paths[0], "\n") {
-						a.status = "无法添加包含换行符的路径"
+						a.status.Set("无法添加包含换行符的路径")
 					} else {
-						a.destination = paths[0]
+						a.destination.Set(paths[0])
 					}
 				} else {
 					a.appendSources(paths)
 				}
 			}
-			a.win.Invalidate()
 		})
 	}()
 }
+
 func (a *app) start() {
-	if a.targetDropPending {
-		a.status = checkingTargetStatus
+	if a.targetDropPending.Get() {
+		a.status.Set(checkingTargetStatus)
 		return
 	}
 	var paths []string
-	for _, line := range strings.Split(a.sources, "\n") {
+	for _, line := range strings.Split(a.sources.Get(), "\n") {
 		if line != "" {
 			paths = append(paths, line)
 		}
 	}
 	mode := copyengine.SizeDate
-	switch a.mode {
+	switch a.mode.Get() {
 	case "覆盖":
 		mode = copyengine.Overwrite
 	case "跳过已有文件":
@@ -95,37 +103,37 @@ func (a *app) start() {
 		mode = copyengine.Update
 	}
 	diskMode := copyengine.DiskAuto
-	switch a.diskMode {
+	switch a.diskMode.Get() {
 	case "同一硬盘":
 		diskMode = copyengine.DiskSame
 	case "不同设备 / SSD":
 		diskMode = copyengine.DiskDifferent
 	}
-	hashMode := map[string]copyengine.HashMode{"xxHash3": copyengine.HashXXH3, "SHA-256": copyengine.HashSHA256, "SHA-512": copyengine.HashSHA512, "SHA3-256": copyengine.HashSHA3_256, "SHA3-512": copyengine.HashSHA3_512, "SHA-1": copyengine.HashSHA1, "MD5": copyengine.HashMD5}[a.hashMode]
+	hashMode := map[string]copyengine.HashMode{"xxHash3": copyengine.HashXXH3, "SHA-256": copyengine.HashSHA256, "SHA-512": copyengine.HashSHA512, "SHA3-256": copyengine.HashSHA3_256, "SHA3-512": copyengine.HashSHA3_512, "SHA-1": copyengine.HashSHA1, "MD5": copyengine.HashMD5}[a.hashMode.Get()]
 	operation := copyengine.Copy
-	if a.operation == "仅校验" {
+	if a.operation.Get() == "仅校验" {
 		operation = copyengine.VerifyOnly
 	}
 	chunk, batch, tolerance, err := a.ioSettings()
 	if err != nil {
-		a.status = "失败：" + err.Error()
+		a.status.Set("失败：" + err.Error())
 		return
 	}
-	opt := copyengine.Options{Sources: paths, Destination: a.destination, Mode: mode, Verify: a.verify, DiskMode: diskMode, HashMode: hashMode, VerifySourceAgain: a.verifySourceAgain, PreserveXattrs: a.preserveXattrs, PreserveACL: a.preserveACL, PreserveHardlinks: a.preserveHardlinks, Preallocate: a.preallocate, TargetDirect: a.targetDirect, Operation: operation, NonStop: a.nonStop, BufferSize: chunk, BatchSize: batch, TimestampTolerance: tolerance, IncludePatterns: strings.Split(a.includeFilter, ";"), ExcludePatterns: strings.Split(a.excludeFilter, ";")}
+	opt := copyengine.Options{Sources: paths, Destination: a.destination.Get(), Mode: mode, Verify: a.verify.Get(), DiskMode: diskMode, HashMode: hashMode, VerifySourceAgain: a.verifySourceAgain.Get(), PreserveXattrs: a.preserveXattrs.Get(), PreserveACL: a.preserveACL.Get(), PreserveHardlinks: a.preserveHardlinks.Get(), Preallocate: a.preallocate.Get(), TargetDirect: a.targetDirect.Get(), Operation: operation, NonStop: a.nonStop.Get(), BufferSize: chunk, BatchSize: batch, TimestampTolerance: tolerance, IncludePatterns: strings.Split(a.includeFilter.Get(), ";"), ExcludePatterns: strings.Split(a.excludeFilter.Get(), ";")}
 	a.gate = &copyengine.Gate{}
-	a.paused = false
-	a.canceling = false
+	a.paused.Set(false)
+	a.canceling.Set(false)
 	opt.Gate = a.gate
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
-	a.running = true
-	a.status = "任务进行中…"
-	a.progress = copyengine.Progress{}
-	a.liveSpeed = 0
-	a.speedValid = false
-	a.errorReport = ""
+	a.running.Set(true)
+	a.status.Set("任务进行中…")
+	a.progress.Set(copyengine.Progress{})
+	a.liveSpeed.Set(0)
+	a.speedValid.Set(false)
+	a.errorReport.Set("")
 	store := a.historyStore
-	historySnapshot := append([]string(nil), a.destinationHistory...)
+	historySnapshot := append([]string(nil), a.destinationHistory.Get()...)
 	gate := a.gate
 	meter := &speedMeter{}
 	meter.reset(time.Now())
@@ -141,9 +149,9 @@ func (a *app) start() {
 			case <-ticker.C:
 				speed, generation := meter.sample(time.Now())
 				mygo.RunOnMain(func() {
-					if a.running && !a.paused && a.gate == gate && meter.generation.Load() == generation {
-						a.liveSpeed, a.speedValid = speed, true
-						a.win.Invalidate()
+					if a.running.Get() && !a.paused.Get() && a.gate == gate && meter.generation.Load() == generation {
+						a.liveSpeed.Set(speed)
+						a.speedValid.Set(true)
 					}
 				})
 			}
@@ -165,50 +173,50 @@ func (a *app) start() {
 				} else {
 					history = saved
 				}
-				mygo.RunOnMain(func() { a.destinationHistory = history; a.historyWarning = warning; a.win.Invalidate() })
+				mygo.RunOnMain(func() { a.destinationHistory.Set(history); a.historyWarning.Set(warning) })
 			}
 			if p.Phase != "done" && time.Since(last) < 100*time.Millisecond {
 				return
 			}
 			last = time.Now()
-			mygo.RunOnMain(func() { a.progress = p; a.win.Invalidate() })
+			mygo.RunOnMain(func() { a.progress.Set(p) })
 		})
 		close(speedDone)
 		mygo.RunOnMain(func() {
-			a.progress = result.Progress
-			a.running = false
+			a.progress.Set(result.Progress)
+			a.running.Set(false)
 			a.speedMeter = nil
 			a.cancel = nil
 			a.gate = nil
-			a.paused = false
-			a.canceling = false
+			a.paused.Set(false)
+			a.canceling.Set(false)
 			if a.closing {
 				a.win.Close()
 				return
 			}
 			switch {
 			case errors.Is(err, context.Canceled):
-				a.status = "已取消；已完成的文件保留"
+				a.status.Set("已取消；已完成的文件保留")
 			case err != nil:
-				a.errorReport = err.Error()
+				a.errorReport.Set(err.Error())
 				if result.Progress.ErrorCount > 0 {
-					a.status = fmt.Sprintf("任务完成，但有 %d 项错误", result.Progress.ErrorCount)
+					a.status.Set(fmt.Sprintf("任务完成，但有 %d 项错误", result.Progress.ErrorCount))
 				} else {
-					a.status = "失败：" + err.Error()
+					a.status.Set("失败：" + err.Error())
 				}
 			default:
 				if opt.Operation == copyengine.VerifyOnly {
-					a.status = "校验完成"
+					a.status.Set("校验完成")
 				} else {
-					a.status = "复制完成"
+					a.status.Set("复制完成")
 				}
 			}
-			a.win.Invalidate()
 		})
 	}()
 }
+
 func (a *app) ioSettings() (int, int, time.Duration, error) {
-	return parseIOSettings(a.chunkMB, a.batchMB, a.toleranceMS)
+	return parseIOSettings(a.chunkMB.Get(), a.batchMB.Get(), a.toleranceMS.Get())
 }
 
 func parseIOSettings(chunkMB, batchMB, toleranceMS string) (int, int, time.Duration, error) {
@@ -283,16 +291,354 @@ func (a *app) completionStatistics(p copyengine.Progress) string {
 	return fmt.Sprintf(a.tr("平均速度 %s/s · 总耗时 %s · 已复制 %s（逻辑大小）"), bytes(speedBytes), duration, bytes(p.CommittedBytes))
 }
 
-// Empty progress lines keep the same text metrics without exposing placeholder
-// content to the user or assistive technologies.
-func progressLinePlaceholder(c *ui.Context) {
-	components.Text(c, "占位").FontSize(12).SingleLine().Invisible()
+func (a *app) view() {
+	a.watchState()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(8, 28, 6), s.Gap(6)).Children(func() {
+				a.viewHeaderRow()
+				a.viewPathsCard()
+				a.viewTaskSettings()
+			})
+		})
+		// Progress and cancellation stay visible beneath the task settings.
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 28, 20), s.Gap(10)).Children(func() {
+			ui.Column().Label(a.trV("任务进度卡片")).Style(
+				s.Width(s.Fill), s.NoShrink(true), s.Padding(12, 18), s.Gap(5),
+				s.Radius(12), s.Background(s.Palette.Surface),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			).Children(func() {
+				ui.Dynamic(a.progressCardContent)
+			})
+			ui.Dynamic(func() {
+				running := a.running.Get()
+				paused := a.paused.Get()
+				canceling := a.canceling.Get()
+				a.footerRow(running, paused, canceling, a.operation.Get() == "仅校验")
+			})
+		})
+	})
+	a.advancedDialog()
 }
 
-func (a *app) view(c *ui.Context) {
-	t := c.Theme()
-	verifyOnly := a.operation == "仅校验"
-	p := a.progress
+func (a *app) viewHeaderRow() {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+		ui.Box().Style(
+			s.Width(36), s.Height(36), s.Radius(12),
+			s.Background(s.Palette.Accent.Alpha(.12)),
+			s.Align(s.Center), s.Justify(s.Center),
+		).Children(func() {
+			ui.Icon(iconCopy()).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.Accent))
+		})
+		ui.Column().Style(s.Grow(1), s.Gap(3)).Children(func() {
+			ui.Text(a.trV("文件复制")).Style(s.FontSize(22), s.FontWeight(s.Bold))
+			ui.Text(a.trV("选择来源和目标，开始一个复制任务")).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		})
+		ui.Show(func() bool { return a.preferencesWarning.Get() != "" }, func() {
+			ui.Text(func() string { return a.localizeMessage(a.preferencesWarning.Get()) }).
+				Style(s.FontSize(12), s.SingleLine(true), s.MinWidth(0), s.TextColor(s.Palette.Danger)).
+				Tooltip(func() string { return a.localizeMessage(a.preferencesWarning.Get()) })
+		})
+		checkbox(&a.nonStop, a.trV("遇错继续"), func() bool { return a.running.Get() })
+		button(a.trV("高级设置…"), buttonSecondary, func() { a.advanced.Set(true) }).
+			Disabled(func() bool { return a.running.Get() })
+	})
+}
+
+func (a *app) viewPathsCard() {
+	ui.Column().Style(
+		s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
+		s.Padding(12), s.Gap(6), s.Radius(12),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Icon(iconFiles()).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.Accent))
+			ui.Text(a.trV("来源")).Style(s.FontWeight(s.Bold))
+			ui.Spacer()
+			button(a.trV("清空"), buttonGhost, func() { a.sources.Set("") }).
+				Disabled(func() bool { return a.running.Get() })
+			button(a.trV("添加文件"), buttonSecondary, func() { a.pick(false, false) }).
+				Disabled(func() bool { return a.running.Get() })
+			button(a.trV("添加文件夹"), buttonSecondary, func() { a.pick(true, false) }).
+				Disabled(func() bool { return a.running.Get() })
+		})
+		// The field is made anew as a task starts or ends so that it takes no
+		// drops while one runs.
+		ui.Dynamic(func() {
+			running := a.running.Get()
+			sourceDrag := ui.NewSignal(false)
+			source := ui.TextArea(&a.sources).
+				Placeholder(a.trV("选择、拖入或粘贴文件、文件夹，也可以输入路径（每行一个路径）")).
+				ReadOnly(running)
+			source.Label(a.trV("来源路径"))
+			if !running {
+				source.OnPaste(func(text string) bool {
+					paths, handled, err := clipboardFiles(ui.Current().Clipboard(), text)
+					if !handled {
+						return false
+					}
+					if err != nil {
+						a.status.Set("失败：" + err.Error())
+					} else {
+						a.appendSources(paths)
+					}
+					return true
+				})
+				source.OnFileDrop(func(paths []string) { a.appendSources(paths) })
+				source.OnFileDragOver(func(over bool) { sourceDrag.Set(over) })
+				source.Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(56), s.Dynamic(func() s.Attr {
+					if sourceDrag.Get() {
+						return s.Of(s.BorderWidth(2), s.BorderColor(s.Palette.Accent))
+					}
+					return s.Attr{}
+				}))
+			} else {
+				source.Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(56))
+			}
+		})
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Icon(iconFolderOpen()).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.Accent))
+			ui.Text(a.trV("目标文件夹")).Style(s.FontWeight(s.Bold))
+			ui.Show(func() bool { return a.historyWarning.Get() != "" }, func() {
+				ui.Text(func() string { return a.localizeMessage(a.historyWarning.Get()) }).
+					Style(s.FontSize(12), s.SingleLine(true), s.MinWidth(0), s.TextColor(s.Palette.TextMuted)).
+					Tooltip(func() string { return a.localizeMessage(a.historyWarning.Get()) })
+			})
+			ui.Spacer()
+			button(a.trV("浏览…"), buttonSecondary, func() { a.pick(true, true) }).
+				Disabled(func() bool { return a.running.Get() })
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			a.destinationInput()
+		})
+	})
+}
+
+func (a *app) viewTaskSettings() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Width(func() s.Length {
+			if a.language.Get() == "en" {
+				return s.Px(140)
+			}
+			return s.Px(110)
+		}), s.Gap(5)).Children(func() {
+			ui.Text(a.trV("操作")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.SelectNamed(&a.operation, []string{"复制", "仅校验"}, a.tr).
+				Label(a.trV("操作类型")).
+				Style(s.Width(s.Fill), s.MinWidth(0)).
+				Disabled(func() bool { return a.running.Get() })
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+			ui.Text(a.trV("已存在的文件")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.SelectNamed(&a.mode, []string{"大小或时间不同", "覆盖", "跳过已有文件", "仅覆盖较旧文件"}, a.tr).
+				Label(a.trV("已存在文件的处理方式")).
+				Style(s.Width(s.Fill), s.MinWidth(0)).
+				Disabled(func() bool { return a.running.Get() || a.operation.Get() == "仅校验" })
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+			ui.Text(a.trV("读写策略")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.SelectNamed(&a.diskMode, []string{"自动", "同一硬盘", "不同设备 / SSD"}, a.tr).
+				Label(a.trV("读写策略选择")).
+				Style(s.Width(s.Fill), s.MinWidth(0)).
+				Disabled(func() bool { return a.running.Get() || a.operation.Get() == "仅校验" })
+		})
+	})
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(a.trV("包含")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).
+			Tooltip(a.trV("多个过滤规则用分号分隔"))
+		include := ui.TextInput(&a.includeFilter).
+			Placeholder(a.trV("例如 *.txt;照片/")).
+			ReadOnly(func() bool { return a.running.Get() })
+		include.Label(a.trV("包含过滤"))
+		include.Style(s.Grow(1), s.MinWidth(0))
+		ui.Text(a.trV("排除")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).
+			Tooltip(a.trV("多个过滤规则用分号分隔"))
+		exclude := ui.TextInput(&a.excludeFilter).
+			Placeholder(a.trV("例如 *.tmp;缓存/")).
+			ReadOnly(func() bool { return a.running.Get() })
+		exclude.Label(a.trV("排除过滤"))
+		exclude.Style(s.Grow(1), s.MinWidth(0))
+	})
+}
+
+// progressCardContent makes the card's content from the task state.
+func (a *app) progressCardContent() {
+	running := a.running.Get()
+	paused := a.paused.Get()
+	canceling := a.canceling.Get()
+	p := a.progress.Get()
+	status := a.status.Get()
+	liveSpeed := a.liveSpeed.Get()
+	speedValid := a.speedValid.Get()
+	errorReport := a.errorReport.Get()
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+		ui.Text(a.tr("任务进度")).Style(s.FontWeight(s.Bold))
+		ui.Spacer()
+		if running && !paused && speedValid && p.TotalFiles > 0 {
+			label := "处理速度 " + bytes(liveSpeed) + "/s"
+			if liveSpeed == 0 {
+				label = "处理速度 暂无进度"
+			}
+			ui.Text(a.localizeMessage(label)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).
+				Tooltip(a.tr("每半秒更新，按最近约 3 秒内已完成的逻辑处理量计算；暂无进度可能表示读写或同步尚未完成，不表示磁盘空闲。稀疏文件空洞和保留的硬链接也会计入，不代表物理磁盘吞吐量。"))
+			ui.Box().Style(s.Width(12))
+		}
+		ui.Text(a.tr(a.phaseOf(p, running, paused, canceling, status))).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	})
+	ui.ProgressBar(progressValue(p)).Label(a.tr("复制进度"))
+	lines := 0
+	if p.TotalFiles > 0 {
+		stats := fmt.Sprintf(a.tr("%s / %s  ·  完成 %d / %d 个文件  ·  跳过 %d"), bytes(p.CopiedBytes+p.SkippedBytes), bytes(p.TotalBytes), p.CopiedFiles, p.TotalFiles, p.SkippedFiles)
+		ui.Text(stats).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+		lines++
+	}
+	stats := ""
+	if !running {
+		stats = a.completionStatistics(p)
+	}
+	if stats != "" {
+		ui.Text(stats).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted)).
+			Tooltip(a.tr("按成功复制文件的逻辑大小计算；耗时包含扫描、校验和暂停时间。稀疏文件及硬链接的逻辑大小可能大于实际写入量。 ") + stats)
+		lines++
+	}
+	hasDetails := p.PendingFiles > 0 || (p.Strategy != "" && running) || p.ErrorCount > 0 || errorReport != ""
+	showStatus := status != "" && status != "任务进行中…" && !(running && (paused || canceling))
+	inlineStatus := !running && showStatus && hasDetails
+	if hasDetails {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			if p.PendingFiles > 0 {
+				ui.Text(fmt.Sprintf(a.tr("校验队列 %d 项"), p.PendingFiles)).
+					Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+			}
+			if p.Strategy != "" && running {
+				if p.PendingFiles > 0 {
+					ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				}
+				strategy := a.tr(map[copyengine.DiskMode]string{copyengine.DiskSame: "同盘批量", copyengine.DiskDifferent: "并行读写"}[p.Strategy])
+				backend := a.tr(ioBackendLabel(p.IOBackend))
+				detail := strategy + " · " + backend
+				if strings.HasPrefix(p.IOBackend, "batch_") && p.BatchFiles > 1 {
+					detail += fmt.Sprintf(a.tr(" · %d 个文件"), p.BatchFiles)
+				}
+				tip := detail + " · " + a.tr(ioBackendExplanation(p.IOBackend))
+				if p.IOBackendReason != "" {
+					label := " 回退原因："
+					if p.IOBackend == "target_direct" || p.IOBackend == "batch_write_direct" {
+						label = " 说明："
+					}
+					tip += a.tr(label) + a.localizeMessage(p.IOBackendReason)
+				}
+				ui.Text(detail).Style(s.FontSize(12), s.SingleLine(true), s.MinWidth(0), s.TextColor(s.Palette.TextMuted)).
+					Tooltip(tip)
+			}
+			if inlineStatus {
+				color := s.Palette.TextMuted
+				if strings.HasPrefix(status, "失败：") {
+					color = s.Palette.Danger
+				}
+				ui.Text(a.localizeMessage(status)).
+					Style(s.FontSize(12), s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.TextColor(color)).
+					Tooltip(a.localizeMessage(status))
+			}
+			if p.ErrorCount > 0 {
+				ui.Text(fmt.Sprintf(a.tr("错误 %d 项"), p.ErrorCount)).
+					Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			}
+			if errorReport != "" {
+				ui.Link(a.tr("查看错误"), "").Style(s.FontSize(12)).OnClick(func() {
+					detail := a.localizeMessage(a.errorReport.Peek())
+					title, message := a.tr("任务错误"), a.tr("以下项目未能完成")
+					go func() {
+						_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: a.win, Type: mygo.MessageError, Title: title, Message: message, Detail: detail})
+					}()
+				})
+			}
+		})
+		lines++
+	}
+	if showStatus && !inlineStatus {
+		color := s.Palette.TextMuted
+		if strings.HasPrefix(status, "失败：") {
+			color = s.Palette.Danger
+		}
+		ui.Text(a.localizeMessage(status)).
+			Style(s.FontSize(12), s.SingleLine(true), s.TextColor(color)).
+			Tooltip(a.localizeMessage(status))
+		lines++
+	} else if p.Path != "" && running {
+		ui.Text(p.Path).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted)).Tooltip(p.Path)
+		lines++
+	}
+	// Empty lines keep the same text metrics without exposing placeholder
+	// content to the user or assistive technologies.
+	for ; lines < 3; lines++ {
+		ui.Text("占位").Style(s.FontSize(12), s.SingleLine(true), s.Invisible(true))
+	}
+}
+
+func (a *app) footerRow(running, paused, canceling, verifyOnly bool) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(a.tr("不会删除来源文件")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Spacer()
+		button(a.tr("取消"), buttonOutline, func() {
+			a.canceling.Set(true)
+			a.cancel()
+			a.status.Set("正在取消…")
+		}).Disabled(!running || canceling)
+		if running {
+			label := "暂停"
+			if paused {
+				label = "继续"
+			}
+			button(a.tr(label), buttonPrimary, func() {
+				if a.speedMeter != nil {
+					a.speedMeter.reset(time.Now())
+				}
+				if a.paused.Peek() {
+					a.gate.Resume()
+					a.paused.Set(false)
+					a.speedValid.Set(false)
+					a.status.Set("任务进行中…")
+				} else {
+					a.gate.Pause()
+					a.paused.Set(true)
+					a.status.Set("已暂停")
+				}
+			}).Disabled(canceling)
+		} else {
+			actionLabel := "开始复制"
+			if verifyOnly {
+				actionLabel = "开始校验"
+			}
+			button(a.tr(actionLabel), buttonPrimary, a.start).
+				Disabled(func() bool { return a.targetDropPending.Get() })
+		}
+	})
+}
+
+func (a *app) phaseOf(p copyengine.Progress, running, paused, canceling bool, status string) string {
+	phase := map[string]string{"scanning": "扫描中", "copying": "复制中", "verifying": "校验中", "done": "已完成", "error": "有错误"}[p.Phase]
+	if !running && p.Phase != "done" && p.Phase != "error" {
+		phase = "待开始"
+	}
+	if strings.HasPrefix(status, "失败：") {
+		phase = "未完成"
+	}
+	if strings.HasPrefix(status, "已取消") {
+		phase = "已取消"
+	}
+	if running && paused {
+		phase = "已暂停"
+	}
+	if running && canceling {
+		phase = "正在取消"
+	}
+	return phase
+}
+
+func progressValue(p copyengine.Progress) float64 {
 	value := float64(0)
 	if p.TotalBytes > 0 {
 		value = float64(p.CopiedBytes+p.SkippedBytes) / float64(p.TotalBytes)
@@ -303,250 +649,25 @@ func (a *app) view(c *ui.Context) {
 	if p.Phase == "scanning" {
 		value = -1
 	}
-	phase := map[string]string{"scanning": "扫描中", "copying": "复制中", "verifying": "校验中", "done": "已完成", "error": "有错误"}[p.Phase]
-	if !a.running && p.Phase != "done" && p.Phase != "error" {
-		phase = "待开始"
-	}
-	if strings.HasPrefix(a.status, "失败：") {
-		phase = "未完成"
-	}
-	if strings.HasPrefix(a.status, "已取消") {
-		phase = "已取消"
-	}
-	if a.running && a.paused {
-		phase = "已暂停"
-	}
-	if a.running && a.canceling {
-		phase = "正在取消"
-	}
-	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(8, 28, 6).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-					ui.Box(c).Size(36, 36).Radius(12).Background(t.Accent.Alpha(.12)).Center().Children(func() { components.Icon(c, lucide.Copy).Size(20, 20).TextColor(t.Accent) })
-					ui.Column(c).Grow(1).Gap(3).Children(func() {
-						components.Text(c, a.tr("文件复制")).FontSize(22).Bold()
-						components.Text(c, a.tr("选择来源和目标，开始一个复制任务")).FontSize(13).TextColor(t.TextMuted)
-					})
-					if a.preferencesWarning != "" {
-						components.Text(c, a.localizeMessage(a.preferencesWarning)).FontSize(12).SingleLine().MinWidth(0).Tooltip(a.localizeMessage(a.preferencesWarning)).TextColor(t.Danger)
-					}
-					components.Checkbox(c, &a.nonStop, a.tr("遇错继续")).Disabled(a.running)
-					if components.Button(c, a.tr("高级设置…"), components.ButtonSecondary).Disabled(a.running).Clicked() {
-						a.advanced = true
-					}
-				})
-				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(12).Gap(6).Radius(12).Background(t.Surface).Border(1, t.Border).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						components.Icon(c, lucide.Files).Size(17, 17).TextColor(t.Accent)
-						components.Text(c, a.tr("来源")).Bold()
-						ui.Spacer(c)
-						if components.Button(c, a.tr("清空"), components.ButtonGhost).Padding(0, 8).Disabled(a.running).Clicked() {
-							a.sources = ""
-						}
-						if components.Button(c, a.tr("添加文件"), components.ButtonSecondary).Disabled(a.running).Clicked() {
-							a.pick(false, false)
-						}
-						if components.Button(c, a.tr("添加文件夹"), components.ButtonSecondary).Disabled(a.running).Clicked() {
-							a.pick(true, false)
-						}
-					})
-					sourceField := components.TextBox(c, &a.sources, components.TextBoxOptions{Multiline: true, ReadOnly: a.running}).Grow(1).MinHeight(56).Placeholder(a.tr("选择、拖入或粘贴文件、文件夹，也可以输入路径（每行一个路径）")).Label(a.tr("来源路径"))
-					if !a.running {
-						svc := c.Services()
-						sourceField.OnPaste(func(text string) bool { return queueFilePaste(svc, &a.sourcePaste, text) })
-						if pending := a.sourcePaste; pending != nil {
-							a.sourcePaste = nil
-							if pending.err != nil {
-								a.status = "失败：" + pending.err.Error()
-							} else {
-								a.appendSources(pending.paths)
-							}
-						}
-					}
-					if !a.running {
-						if paths := sourceField.DroppedFiles(); len(paths) > 0 {
-							a.appendSources(paths)
-						}
-						if sourceField.FileDragOver() {
-							sourceField.Border(2, t.Accent)
-						}
-					}
-					ui.Box(c).FillWidth().Height(1).Background(t.Border)
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						components.Icon(c, lucide.FolderOpen).Size(17, 17).TextColor(t.Accent)
-						components.Text(c, a.tr("目标文件夹")).Bold()
-						if a.historyWarning != "" {
-							components.Text(c, a.localizeMessage(a.historyWarning)).FontSize(12).SingleLine().MinWidth(0).Tooltip(a.localizeMessage(a.historyWarning)).TextColor(t.TextMuted)
-						}
-						ui.Spacer(c)
-						if components.Button(c, a.tr("浏览…"), components.ButtonSecondary).Disabled(a.running).Clicked() {
-							a.pick(true, true)
-						}
-					})
-					ui.Row(c).FillWidth().Gap(8).Children(func() {
-						a.destinationInput(c)
-					})
-				})
-				ui.Row(c).FillWidth().Gap(12).Children(func() {
-					ui.Column(c).Width(a.operationWidth()).Gap(5).Children(func() {
-						components.Text(c, a.tr("操作")).FontSize(12).TextColor(t.TextMuted)
-						components.NativeSelect(c, &a.operation, []components.NativeSelectOption[string]{{Value: "复制", Label: a.tr("复制")}, {Value: "仅校验", Label: a.tr("仅校验")}}).Trigger.FillWidth().Disabled(a.running).Label(a.tr("操作类型"))
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-						components.Text(c, a.tr("已存在的文件")).FontSize(12).TextColor(t.TextMuted)
-						components.NativeSelect(c, &a.mode, []components.NativeSelectOption[string]{{Value: "大小或时间不同", Label: a.tr("大小或时间不同")}, {Value: "覆盖", Label: a.tr("覆盖")}, {Value: "跳过已有文件", Label: a.tr("跳过已有文件")}, {Value: "仅覆盖较旧文件", Label: a.tr("仅覆盖较旧文件")}}).Trigger.FillWidth().Disabled(a.running || verifyOnly).Label(a.tr("已存在文件的处理方式"))
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-						components.Text(c, a.tr("读写策略")).FontSize(12).TextColor(t.TextMuted)
-						components.NativeSelect(c, &a.diskMode, []components.NativeSelectOption[string]{{Value: "自动", Label: a.tr("自动")}, {Value: "同一硬盘", Label: a.tr("同一硬盘")}, {Value: "不同设备 / SSD", Label: a.tr("不同设备 / SSD")}}).Trigger.FillWidth().Disabled(a.running || verifyOnly).Label(a.tr("读写策略选择"))
-					})
-				})
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					components.Text(c, a.tr("包含")).FontSize(12).Tooltip(a.tr("多个过滤规则用分号分隔")).TextColor(t.TextMuted)
-					components.TextBox(c, &a.includeFilter, components.TextBoxOptions{ReadOnly: a.running}).Grow(1).MinWidth(0).Placeholder(a.tr("例如 *.txt;照片/")).Label(a.tr("包含过滤"))
-					components.Text(c, a.tr("排除")).FontSize(12).Tooltip(a.tr("多个过滤规则用分号分隔")).TextColor(t.TextMuted)
-					components.TextBox(c, &a.excludeFilter, components.TextBoxOptions{ReadOnly: a.running}).Grow(1).MinWidth(0).Placeholder(a.tr("例如 *.tmp;缓存/")).Label(a.tr("排除过滤"))
-				})
-			})
-		})
-		// Progress and cancellation stay visible beneath the task settings.
-		ui.Column(c).FillWidth().Padding(8, 28, 20).Gap(10).Children(func() {
-			ui.Column(c).FillWidth().Shrink(0).Label(a.tr("任务进度卡片")).Padding(12, 18).Gap(5).Radius(12).Background(t.Surface).Border(1, t.Border).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					components.Text(c, a.tr("任务进度")).Bold()
-					ui.Spacer(c)
-					if a.running && !a.paused && a.speedValid && p.TotalFiles > 0 {
-						label := "处理速度 " + bytes(a.liveSpeed) + "/s"
-						if a.liveSpeed == 0 {
-							label = "处理速度 暂无进度"
-						}
-						components.Text(c, a.localizeMessage(label)).FontSize(12).Tooltip(a.tr("每半秒更新，按最近约 3 秒内已完成的逻辑处理量计算；暂无进度可能表示读写或同步尚未完成，不表示磁盘空闲。稀疏文件空洞和保留的硬链接也会计入，不代表物理磁盘吞吐量。")).TextColor(t.TextMuted)
-						ui.Box(c).Width(12)
-					}
-					components.Text(c, a.tr(phase)).FontSize(12).TextColor(t.TextMuted)
-				})
-				components.Progress(c, value).Label(a.tr("复制进度"))
-				progressLines := 0
-				if p.TotalFiles > 0 {
-					stats := fmt.Sprintf(a.tr("%s / %s  ·  完成 %d / %d 个文件  ·  跳过 %d"), bytes(p.CopiedBytes+p.SkippedBytes), bytes(p.TotalBytes), p.CopiedFiles, p.TotalFiles, p.SkippedFiles)
-					components.Text(c, stats).FontSize(12).SingleLine().TextColor(t.TextMuted)
-					progressLines++
-				}
-				stats := ""
-				if !a.running {
-					stats = a.completionStatistics(p)
-				}
-				if stats != "" {
-					components.Text(c, stats).FontSize(12).SingleLine().Tooltip(a.tr("按成功复制文件的逻辑大小计算；耗时包含扫描、校验和暂停时间。稀疏文件及硬链接的逻辑大小可能大于实际写入量。 ") + stats).TextColor(t.TextMuted)
-					progressLines++
-				}
-				hasDetails := p.PendingFiles > 0 || (p.Strategy != "" && a.running) || p.ErrorCount > 0 || a.errorReport != ""
-				showStatus := a.status != "" && a.status != "任务进行中…" && !(a.running && (a.paused || a.canceling))
-				inlineStatus := !a.running && showStatus && hasDetails
-				if hasDetails {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						if p.PendingFiles > 0 {
-							components.Text(c, fmt.Sprintf(a.tr("校验队列 %d 项"), p.PendingFiles)).FontSize(12).SingleLine().TextColor(t.TextMuted)
-						}
-						if p.Strategy != "" && a.running {
-							if p.PendingFiles > 0 {
-								components.Text(c, "·").FontSize(12).TextColor(t.TextMuted)
-							}
-							strategy := a.tr(map[copyengine.DiskMode]string{copyengine.DiskSame: "同盘批量", copyengine.DiskDifferent: "并行读写"}[p.Strategy])
-							backend := a.tr(ioBackendLabel(p.IOBackend))
-							detail := strategy + " · " + backend
-							if strings.HasPrefix(p.IOBackend, "batch_") && p.BatchFiles > 1 {
-								detail += fmt.Sprintf(a.tr(" · %d 个文件"), p.BatchFiles)
-							}
-							tip := detail + " · " + a.tr(ioBackendExplanation(p.IOBackend))
-							if p.IOBackendReason != "" {
-								label := " 回退原因："
-								if p.IOBackend == "target_direct" || p.IOBackend == "batch_write_direct" {
-									label = " 说明："
-								}
-								tip += a.tr(label) + a.localizeMessage(p.IOBackendReason)
-							}
-							components.Text(c, detail).FontSize(12).SingleLine().MinWidth(0).Tooltip(tip).TextColor(t.TextMuted)
-						}
-						if inlineStatus {
-							color := t.TextMuted
-							if strings.HasPrefix(a.status, "失败：") {
-								color = t.Danger
-							}
-							components.Text(c, a.localizeMessage(a.status)).FontSize(12).SingleLine().Tooltip(a.localizeMessage(a.status)).TextColor(color).Grow(1).MinWidth(0)
-						}
-						if p.ErrorCount > 0 {
-							components.Text(c, fmt.Sprintf(a.tr("错误 %d 项"), p.ErrorCount)).FontSize(12).TextColor(t.Danger)
-						}
-						if a.errorReport != "" && components.Button(c, a.tr("查看错误"), components.ButtonLink).FontSize(12).Clicked() {
-							detail := a.localizeMessage(a.errorReport)
-							title, message := a.tr("任务错误"), a.tr("以下项目未能完成")
-							go func() {
-								_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: a.win, Type: mygo.MessageError, Title: title, Message: message, Detail: detail})
-							}()
-						}
-					})
-					progressLines++
-				}
-				if showStatus && !inlineStatus {
-					color := t.TextMuted
-					if strings.HasPrefix(a.status, "失败：") {
-						color = t.Danger
-					}
-					components.Text(c, a.localizeMessage(a.status)).FontSize(12).SingleLine().Tooltip(a.localizeMessage(a.status)).TextColor(color)
-					progressLines++
-				} else if p.Path != "" && a.running {
-					components.Text(c, p.Path).FontSize(12).SingleLine().Tooltip(p.Path).TextColor(t.TextMuted)
-					progressLines++
-				}
-				for ; progressLines < 3; progressLines++ {
-					progressLinePlaceholder(c)
-				}
-			})
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				components.Text(c, a.tr("不会删除来源文件")).FontSize(12).TextColor(t.TextMuted)
-				ui.Spacer(c)
-				if components.Button(c, a.tr("取消"), components.ButtonOutline).Disabled(!a.running || a.canceling).Clicked() {
-					a.canceling = true
-					a.cancel()
-					a.status = "正在取消…"
-				}
-				if a.running {
-					label := "暂停"
-					if a.paused {
-						label = "继续"
-					}
-					if components.Button(c, a.tr(label), components.ButtonPrimary).Disabled(a.canceling).Clicked() {
-						if a.speedMeter != nil {
-							a.speedMeter.reset(time.Now())
-						}
-						if a.paused {
-							a.gate.Resume()
-							a.paused = false
-							a.speedValid = false
-							a.status = "任务进行中…"
-						} else {
-							a.gate.Pause()
-							a.paused = true
-							a.status = "已暂停"
-						}
-					}
-				} else {
-					actionLabel := "开始复制"
-					if verifyOnly {
-						actionLabel = "开始校验"
-					}
-					if components.Button(c, a.tr(actionLabel), components.ButtonPrimary).Disabled(a.targetDropPending).Clicked() {
-						a.start()
-					}
-				}
-			})
-		})
-	})
-	a.advancedDialog(c)
-	a.persistPreferences()
+	return value
 }
+
+// watchState keeps non-element state in step with the app's signals.
+func (a *app) watchState() {
+	ui.Watch(a.preferences, func(p, prev preferences) {
+		if a.preferencesStore == nil || p == a.lastPreferences {
+			return
+		}
+		a.lastPreferences = p
+		a.savePreferencesValue(p)
+	})
+	ui.Watch(func() string { return a.destination.Get() }, func(v, prev string) {
+		if v != clearHistoryChoice {
+			a.validDestination = v
+		}
+	})
+}
+
 func main() {
 	command, code := parseCommand(os.Args[1:], os.Stdout, os.Stderr)
 	if code >= 0 {
@@ -557,6 +678,9 @@ func main() {
 		code := runCLI(ctx, command, os.Stdout, os.Stderr)
 		stop()
 		os.Exit(code)
+	}
+	if err := mygo.Theme.SetGTKCSS(linuxWindowCSS); err != nil {
+		log.Printf("设置窗口样式失败: %v", err)
 	}
 	a := command.newApp()
 	a.applyPreferences(defaultPreferences())
@@ -570,17 +694,19 @@ func main() {
 		}
 	}
 	if preferencesErr != nil {
-		a.preferencesWarning = "无法读取设置：" + preferencesErr.Error()
+		a.preferencesWarning.Set("无法读取设置：" + preferencesErr.Error())
 	}
 	a.lastPreferences = a.preferences()
 	store, err := defaultHistoryStore()
 	if err != nil {
-		a.historyWarning = "无法读取历史记录：" + err.Error()
+		a.historyWarning.Set("无法读取历史记录：" + err.Error())
 	} else {
 		a.historyStore = store
-		a.destinationHistory, err = store.load()
+		history, err := store.load()
 		if err != nil {
-			a.historyWarning = "无法读取历史记录：" + err.Error()
+			a.historyWarning.Set("无法读取历史记录：" + err.Error())
+		} else {
+			a.destinationHistory.Set(history)
 		}
 	}
 	mygo.App.WhenReady(func() {
@@ -588,16 +714,15 @@ func main() {
 		if err := a.win.SetIcon(appIcon); err != nil {
 			log.Printf("设置窗口图标失败: %v", err)
 		}
-		a.win.OnMaximize(a.win.Invalidate)
-		a.win.OnUnmaximize(a.win.Invalidate)
+		a.win.OnMaximize(func() { a.maximized.Set(true) })
+		a.win.OnUnmaximize(func() { a.maximized.Set(false) })
 		a.win.OnClose(func(e *mygo.CloseEvent) {
-			if a.running {
+			if a.running.Get() {
 				e.PreventDefault()
 				a.closing = true
-				a.canceling = true
-				a.status = "正在取消…"
+				a.canceling.Set(true)
+				a.status.Set("正在取消…")
 				a.cancel()
-				a.win.Invalidate()
 			}
 		})
 		a.win.OnClosed(func() {

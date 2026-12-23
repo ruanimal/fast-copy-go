@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 简体中文
 
-Fast Copy 是一款适用于 Linux 和 macOS 的图形化文件复制工具，使用 [mygo](https://github.com/egoist/mygo) 和 [onevra](https://github.com/oneo-me/onevra) 构建，支持简体中文和英文界面。
+Fast Copy 是一款适用于 Linux 和 macOS 的图形化文件复制工具，使用 [MyGo](https://github.com/egoist/mygo) 原生 UI 构建，支持简体中文和英文界面。
 
 ![Fast Copy 主窗口](assets/screenshot-zh-CN.png)
 

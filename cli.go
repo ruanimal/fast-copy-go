@@ -18,7 +18,11 @@ type command struct {
 }
 
 func (cmd command) newApp() *app {
-	return &app{status: "选择来源与目标后开始复制", sources: strings.Join(cmd.sources, "\n"), destination: cmd.destination}
+	a := &app{}
+	a.status.Set("选择来源与目标后开始复制")
+	a.sources.Set(strings.Join(cmd.sources, "\n"))
+	a.destination.Set(cmd.destination)
+	return a
 }
 
 // A negative exit code means the command is ready to run.

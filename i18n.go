@@ -165,19 +165,12 @@ var english = map[string]string{
 }
 
 func (a *app) tr(key string) string {
-	if a.language == "en" {
+	if a.language.Get() == "en" {
 		if value, ok := english[key]; ok {
 			return value
 		}
 	}
 	return key
-}
-
-func (a *app) operationWidth() float32 {
-	if a.language == "en" {
-		return 140
-	}
-	return 110
 }
 
 var localizedPatterns = []struct {
@@ -190,7 +183,7 @@ var localizedPatterns = []struct {
 
 // Translate only known message boundaries, preserving paths and OS error text.
 func (a *app) localizeMessage(message string) string {
-	if a.language != "en" || message == "" {
+	if a.language.Get() != "en" || message == "" {
 		return message
 	}
 	if translated, ok := english[message]; ok {

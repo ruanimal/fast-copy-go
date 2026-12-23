@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/theme"
 )
 
 func TestPreferencesRoundTripAndDefaults(t *testing.T) {
@@ -67,19 +66,10 @@ func TestPreferencesPersistFromUI(t *testing.T) {
 	a := &app{preferencesStore: store}
 	a.applyPreferences(defaultPreferences())
 	a.lastPreferences = a.preferences()
-	tt := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme.LightPalette()); a.view(c) }, 760, minimumWindowHeight)
+	tt := ui.NewTester(themedView(a, false), 760, minimumWindowHeight)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	choose := func(label, item string) {
-		t.Helper()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-		if err := tt.ChooseMenuItem(item); err != nil {
-			t.Fatal(err)
-		}
-	}
-	choose("已存在文件的处理方式", "覆盖")
-	choose("读写策略选择", "不同设备 / SSD")
+	chooseOption(t, tt, "已存在文件的处理方式", "覆盖")
+	chooseOption(t, tt, "读写策略选择", "不同设备 / SSD")
 	if err := tt.Click("高级设置…"); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +83,7 @@ func TestPreferencesPersistFromUI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	choose("校验算法", "SHA-256")
+	chooseOption(t, tt, "校验算法", "SHA-256")
 	if err := tt.Click("单次 I/O 大小"); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +91,7 @@ func TestPreferencesPersistFromUI(t *testing.T) {
 	if err := tt.Click("关闭"); err != nil {
 		t.Fatal(err)
 	}
-	choose("操作类型", "仅校验")
+	chooseOption(t, tt, "操作类型", "仅校验")
 	tt.Frame()
 	got, err := store.load()
 	if err != nil || got != a.preferences() {
@@ -121,18 +111,18 @@ func TestPreferencesSaveFailureAndRetry(t *testing.T) {
 	a := &app{preferencesStore: &preferencesStore{path: filepath.Join(parent, "preferences.json")}}
 	a.applyPreferences(defaultPreferences())
 	a.lastPreferences = a.preferences()
-	a.mode = "覆盖"
+	a.mode.Set("覆盖")
 	a.persistPreferences()
-	if !strings.Contains(a.preferencesWarning, "无法保存设置") {
-		t.Fatalf("missing failure warning: %q", a.preferencesWarning)
+	if !strings.Contains(a.preferencesWarning.Get(), "无法保存设置") {
+		t.Fatalf("missing failure warning: %q", a.preferencesWarning.Get())
 	}
 	if err := os.Remove(parent); err != nil {
 		t.Fatal(err)
 	}
 	a.flushPreferences()
 	got, err := a.preferencesStore.load()
-	if err != nil || got.Mode != "覆盖" || a.preferencesWarning != "" {
-		t.Fatalf("retry: %+v, %v, %q", got, err, a.preferencesWarning)
+	if err != nil || got.Mode != "覆盖" || a.preferencesWarning.Get() != "" {
+		t.Fatalf("retry: %+v, %v, %q", got, err, a.preferencesWarning.Get())
 	}
 }
 
@@ -147,7 +137,8 @@ func TestPreferencesLoadErrorDoesNotOverwriteOnClose(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected load error")
 	}
-	a := &app{preferencesStore: store, preferencesWarning: "无法读取设置：" + err.Error()}
+	a := &app{preferencesStore: store}
+	a.preferencesWarning.Set("无法读取设置：" + err.Error())
 	a.applyPreferences(p)
 	a.lastPreferences = a.preferences()
 	a.flushPreferences()
