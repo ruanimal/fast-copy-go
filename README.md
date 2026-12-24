@@ -19,7 +19,7 @@ Fast Copy 是一款适用于 Linux 和 macOS 的图形化文件复制工具，�
 
 从 [GitHub Releases](https://github.com/ruanimal/fast-copy-go/releases/latest) 下载适合系统和架构的安装包：
 
-- **macOS**：打开对应 Apple Silicon（arm64）或 Intel（amd64）的 DMG，将 Fast Copy 拖入“应用程序”。安装包使用临时签名，未经过 Apple 公证，Gatekeeper 可能阻止打开。
+- **macOS**：下载对应 Apple Silicon（arm64）或 Intel（amd64）的 zip，解压后将 `Fast Copy.app` 拖入“应用程序”。应用使用临时签名，未经过 Apple 公证，Gatekeeper 可能阻止打开。
 - **Linux**：选择对应架构的 `.deb`、`.rpm` 或 `.tar.gz`。例如，Debian / Ubuntu 可运行 `sudo apt install ./包名.deb`；压缩包中的 `install.sh` 安装到当前用户的 `~/.local`。需要 GTK 3 和图形桌面。
 
 Release 同时提供 `SHA256SUMS` 以校验下载文件。

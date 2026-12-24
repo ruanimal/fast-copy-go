@@ -11,15 +11,7 @@ permissions:
 
 jobs:
   test-and-package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux
-          - os: macos-15
-            platform: darwin
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -39,16 +31,20 @@ jobs:
       - name: Build packages
         shell: bash
         run: |
-          go tool mygo build -platform '${{ matrix.platform }}/amd64,${{ matrix.platform }}/arm64'
+          go tool mygo build -skip-dmg -platform 'linux/amd64,linux/arm64,darwin/amd64,darwin/arm64'
+      - name: Package macOS apps
+        run: .github/scripts/package-darwin.sh
       - name: Check package outputs
-        run: .github/scripts/check-packages.sh '${{ matrix.platform }}'
+        run: |
+          .github/scripts/check-packages.sh linux
+          .github/scripts/check-packages.sh darwin
       - uses: actions/upload-artifact@v4
         with:
-          name: packages-${{ matrix.platform }}
+          name: packages
           path: |
             dist/**/*.deb
             dist/**/*.rpm
             dist/**/*.tar.gz
-            dist/**/*.dmg
+            dist/**/*.zip
           if-no-files-found: error
           retention-days: 7

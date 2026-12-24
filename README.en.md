@@ -19,7 +19,7 @@ Fast Copy is a graphical file copy tool for Linux and macOS, built with [MyGo](h
 
 Download the package for your system and architecture from [GitHub Releases](https://github.com/ruanimal/fast-copy-go/releases/latest):
 
-- **macOS**: Open the DMG for Apple Silicon (arm64) or Intel (amd64) and drag Fast Copy to Applications. The package uses an ad hoc signature and is not notarized by Apple, so Gatekeeper may prevent it from opening.
+- **macOS**: Download the zip for Apple Silicon (arm64) or Intel (amd64), unzip it, and drag `Fast Copy.app` to Applications. The app uses an ad hoc signature and is not notarized by Apple, so Gatekeeper may prevent it from opening.
 - **Linux**: Choose a `.deb`, `.rpm`, or `.tar.gz` for your architecture. On Debian / Ubuntu, for example, run `sudo apt install ./package-name.deb`; the archive's `install.sh` installs to the current user's `~/.local`. GTK 3 and a graphical desktop are required.
 
 The release also includes `SHA256SUMS` for checking downloaded files.

@@ -3,7 +3,7 @@ set -euo pipefail
 
 case "${1:?expected linux or darwin}" in
   linux) patterns=('*.deb' '*.rpm' '*.tar.gz') ;;
-  darwin) patterns=('*.dmg') ;;
+  darwin) patterns=('*.zip') ;;
   *) echo "Unknown platform: $1" >&2; exit 1 ;;
 esac
 

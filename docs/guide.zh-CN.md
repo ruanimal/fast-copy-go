@@ -40,13 +40,12 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o fastcopy-macos-amd64 .
 
 ```sh
 go tool mygo build -platform linux/amd64,linux/arm64
-# 在 macOS 上运行，以生成 DMG
 go tool mygo build -platform darwin/amd64,darwin/arm64
 ```
 
-默认版本号在 `mygo.json`，产物位于 `dist/`。Linux 提供 `.deb`、`.rpm` 和含 `install.sh` 的 `.tar.gz`；安装脚本将应用安装到当前用户的 `~/.local`。Linux 包含桌面菜单入口和图标，依赖 GTK 3；在 Debian/Ubuntu 上可用 `sudo apt install ./包名.deb` 安装。macOS 生成 `.app` 和 `.dmg`；当前使用临时签名，未使用 Apple Developer ID 签名或公证，其他 Mac 的 Gatekeeper 可能阻止打开。跨平台构建不会生成 macOS DMG，必须在 macOS 上打包。
+默认版本号在 `mygo.json`，产物位于 `dist/`。Linux 提供 `.deb`、`.rpm` 和含 `install.sh` 的 `.tar.gz`；安装脚本将应用安装到当前用户的 `~/.local`。Linux 包含桌面菜单入口和图标，依赖 GTK 3；在 Debian/Ubuntu 上可用 `sudo apt install ./包名.deb` 安装。macOS 生成 `.app`，并在发布时打包为 `<slug>-<version>-darwin-<arch>.zip`；可在任意系统交叉编译，磁盘映像（`.dmg`）只能在 macOS 上生成，本项目发布不使用。应用使用临时签名，未使用 Apple Developer ID 签名或公证，其他 Mac 的 Gatekeeper 可能阻止打开。
 
-CI 在 Linux 和 macOS 运行格式检查、`go vet`、竞争检测及两个架构的打包，并保留短期构建产物。推送如 `v1.2.3` 或 `v1.2.3-rc.1` 的 Git 标签会触发发布，标签去掉 `v` 后作为包版本；带预发布后缀的标签创建预发布版本。发布附带各平台安装包和 `SHA256SUMS`，可用 `sha256sum -c --ignore-missing SHA256SUMS` 校验已下载的文件。发布需要仓库允许 GitHub Actions 使用 `contents: write` 创建 Release；推送标签前应确认对应提交已通过 CI。
+CI 在 Linux 上运行格式检查、`go vet`、竞争检测，并交叉编译 Linux 和 macOS 两个架构、把 macOS 的 `.app` 打包为 zip，保留短期构建产物。推送如 `v1.2.3` 或 `v1.2.3-rc.1` 的 Git 标签会触发发布，标签去掉 `v` 后作为包版本；带预发布后缀的标签创建预发布版本。发布附带各平台安装包和 `SHA256SUMS`，可用 `sha256sum -c --ignore-missing SHA256SUMS` 校验已下载的文件。发布需要仓库允许 GitHub Actions 使用 `contents: write` 创建 Release；推送标签前应确认对应提交已通过 CI。
 
 ## 使用
 
